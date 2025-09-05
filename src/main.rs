@@ -110,8 +110,6 @@ impl App {
     }
 
     fn calculate_points(&mut self) {
-        self.points.clear();
-
         let mut p: Point = [
             self.rng.random_range(-1.0..=1.0),
             self.rng.random_range(-1.0..=1.0),
@@ -125,6 +123,10 @@ impl App {
             let p_fin = self.ifs.fin.calculate_point(p);
             self.points.push((p_fin[0].into(), p_fin[1].into()));
         }
+
+        self.points
+            .sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        self.points.dedup();
     }
 
     fn run(&mut self, mut terminal: DefaultTerminal) -> Result<(), Error> {
@@ -132,12 +134,16 @@ impl App {
             terminal.draw(|frame| self.draw(frame))?;
             if let Event::Key(KeyEvent {
                 kind: event::KeyEventKind::Press,
-                code: event::KeyCode::Char('q'),
+                code: event::KeyCode::Char(c),
                 modifiers: event::KeyModifiers::NONE,
                 ..
             }) = event::read()?
             {
-                break Ok(());
+                match c {
+                    'q' => break Ok(()),
+                    'm' => self.calculate_points(),
+                    _ => {}
+                }
             }
         }
     }
