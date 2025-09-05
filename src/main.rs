@@ -1,36 +1,67 @@
+use std::{f32::consts::PI, rc::Rc};
+
 use rand::prelude::*;
 
 fn main() {
-    let mut pixels: Image = [[false; WIDTH]; HEIGHT];
-    let ifs = IFS::new([
-        IteratedFn {
-            r#fn: [[0.5, 0.0, 0.0], [0.0, 0.5, 0.0]],
-            weight: 0.3,
-        },
-        IteratedFn {
-            r#fn: [[0.5, 0.0, 0.5], [0.0, 0.5, 0.0]],
-            weight: 1.0,
-        },
-        IteratedFn {
-            r#fn: [[0.5, 0.0, 0.0], [0.0, 0.5, 0.5]],
-            weight: 0.2,
-        },
-    ]);
+    let variations: Vec<Rc<Variation>> = vec![
+        Rc::new(variation0_linear),
+        Rc::new(variation1_sinusoidal),
+        Rc::new(variation2_spherical),
+        Rc::new(variation3_swirl),
+        Rc::new(variation4_horseshoe),
+        Rc::new(variation5_polar),
+        Rc::new(variation6_handkerchief),
+        Rc::new(variation7_heart),
+        Rc::new(variation8_disc),
+        Rc::new(variation9_spiral),
+        Rc::new(variation10_hyperbolic),
+        Rc::new(variation11_diamond),
+        Rc::new(variation12_ex),
+        variation13_julia(Omega::Zero),
+        variation13_julia(Omega::Pi),
+        Rc::new(variation14_bent),
+        Rc::new(variation15_waves),
+        Rc::new(variation16_fisheye),
+        Rc::new(variation17_popcorn),
+        variation24_pdj(1.0, 1.0, 1.0, 1.0),
+    ];
 
     let mut rng = rand::rng();
 
+    let n = rng.random_range(1..variations.len().min(4)); // 1-4 variation
+    let symmetries = [0f32, 1.0, rng.random_range(0.01..1.0)];
+    let mut fns: Vec<IteratedFn> = vec![];
+
+    for _ in 0..n {
+        fns.push(IteratedFn {
+            variation: (&variations[rng.random_range(0..variations.len())]).clone(),
+            affine: [
+                [
+                    symmetries[rng.random_range(0..symmetries.len())],
+                    symmetries[rng.random_range(0..symmetries.len())],
+                    symmetries[rng.random_range(0..symmetries.len())],
+                ],
+                [
+                    symmetries[rng.random_range(0..symmetries.len())],
+                    symmetries[rng.random_range(0..symmetries.len())],
+                    symmetries[rng.random_range(0..symmetries.len())],
+                ],
+            ],
+            weight: rng.random_range(0.01..=1.0),
+        });
+    }
+
+    let mut pixels: Image = [[false; WIDTH]; HEIGHT];
+    let ifs = IFS::new(fns);
+
     let mut p: Point = [rng.random_range(-1.0..=1.0), rng.random_range(-1.0..=1.0)];
 
-    // println!("{:?}", p);
-
     for _ in 0..20 {
-        p = calculate_point(p, ifs.random_fn(&mut rng).r#fn);
-        // println!("{:?}: {:?}", m, p);
+        p = ifs.random_fn(&mut rng).calculate_point(p);
     }
 
     for _ in 0..20000 {
-        p = calculate_point(p, ifs.random_fn(&mut rng).r#fn);
-        // println!("{:?}: {:?}", m, p);
+        p = ifs.random_fn(&mut rng).calculate_point(p);
         apply_point_to_pixels(&mut pixels, p)
     }
 
@@ -72,18 +103,189 @@ type Point = [Position; DIMENSIONS];
 
 type Matrix = [[Position; 3]; DIMENSIONS];
 
+type Variation = dyn Fn(Point, Matrix) -> Point;
+
+fn variation0_linear(p: Point, _: Matrix) -> Point {
+    p
+}
+
+fn variation1_sinusoidal(p: Point, _: Matrix) -> Point {
+    p.map(|v| v.sin())
+}
+
+fn variation2_spherical(p: Point, _: Matrix) -> Point {
+    p.map(|v| v / sum_of_squares(p))
+}
+
+fn variation3_swirl(p: Point, _: Matrix) -> Point {
+    let [x, y] = p;
+    let r2 = sum_of_squares(p);
+    let (r2sin, r2cos) = (r2.sin(), r2.cos());
+    [x * r2sin - y * r2cos, x * r2cos + y * r2sin]
+}
+
+fn variation4_horseshoe(p: Point, _: Matrix) -> Point {
+    let [x, y] = p;
+    let r = euclidean_norm(p);
+    [(x - y) * (x + y), 2.0 * x * y].map(|v| v / r)
+}
+
+fn variation5_polar(p: Point, _: Matrix) -> Point {
+    let r = euclidean_norm(p);
+    [theta(p) / PI, r - 1.0]
+}
+
+fn variation6_handkerchief(p: Point, _: Matrix) -> Point {
+    let r = euclidean_norm(p);
+    let theta = theta(p);
+    [(theta + r).sin(), (theta - r).cos()].map(|v| v * r)
+}
+
+fn variation7_heart(p: Point, _: Matrix) -> Point {
+    let r = euclidean_norm(p);
+    let theta = theta(p);
+    [(theta * r).sin(), -1.0 * (theta * r).cos()].map(|v| v * r)
+}
+
+fn variation8_disc(p: Point, _: Matrix) -> Point {
+    let r = euclidean_norm(p);
+    let theta_per_pi = theta(p) / PI;
+    [(PI * r).sin(), (PI * r).cos()].map(|v| v * theta_per_pi)
+}
+
+fn variation9_spiral(p: Point, _: Matrix) -> Point {
+    let r = euclidean_norm(p);
+    let theta = theta(p);
+    [theta.cos() + r.sin(), theta.sin() - r.cos()].map(|v| v / r)
+}
+
+fn variation10_hyperbolic(p: Point, _: Matrix) -> Point {
+    let r = euclidean_norm(p);
+    let theta = theta(p);
+    [theta.sin() / r, theta.cos() * r]
+}
+
+fn variation11_diamond(p: Point, _: Matrix) -> Point {
+    let r = euclidean_norm(p);
+    let theta = theta(p);
+    [theta.sin() * r.cos(), theta.cos() * r.sin()]
+}
+
+fn variation12_ex(p: Point, _: Matrix) -> Point {
+    let r = euclidean_norm(p);
+    let theta = theta(p);
+    let [p0, p1] = [(theta + r).sin(), (theta - r).cos()];
+    let [p0_qubed, p1_qubed] = [p0, p1].map(|v| v * v * v);
+    [p0_qubed + p1_qubed, p0_qubed - p1_qubed]
+}
+
+fn variation13_julia(omega: Omega) -> Rc<Variation> {
+    Rc::new(move |p: Point, _: Matrix| -> Point {
+        let r = euclidean_norm(p);
+        let theta = theta(p);
+        let p0 = theta / 2.0 + omega.value();
+        [p0.cos(), p0.sin()].map(|v| v * r.sqrt())
+    })
+}
+
+fn variation14_bent(p: Point, _: Matrix) -> Point {
+    let [x, y] = p;
+    [
+        if x < 0.0 { 2.0 * x } else { x },
+        if y < 0.0 { y / 2.0 } else { y },
+    ]
+}
+
+fn variation15_waves(p: Point, m: Matrix) -> Point {
+    let [x, y] = p;
+    let [[_, b, c], [_, e, f]] = m;
+    [x + b * (y / c / c).sin(), y + e * (x / f / f).sin()]
+}
+
+fn variation16_fisheye(p: Point, _: Matrix) -> Point {
+    let r = euclidean_norm(p);
+    p.map(|v| v * 2.0 / (r - 1.0))
+}
+
+fn variation17_popcorn(p: Point, m: Matrix) -> Point {
+    let [x, y] = p;
+    let [[_, _, c], [_, _, f]] = m;
+    [x + c * (3.0 * y).tan().sin(), y + f * (3.0 * x).tan().sin()]
+}
+
+// Ω is a random variable that is
+// either 0 or π. Λ is a random variable that is either -1 or 1. Ψ is a random variable
+// uniformally distributed on the interval [0, 1]. The ’trunc’ function returns the
+// integer part of a floating-point value
+
+fn variation24_pdj(p1: f32, p2: f32, p3: f32, p4: f32) -> Rc<Variation> {
+    Rc::new(move |p: Point, _: Matrix| -> Point {
+        let [x, y] = p;
+        [
+            (p1 * y).sin() - (p2 * x).cos(),
+            (p3 * x).sin() - (p4 * y).cos(),
+        ]
+    })
+}
+
+fn sum_of_squares(p: Point) -> f32 {
+    p.map(|v| v * v).iter().sum()
+}
+
+fn euclidean_norm(p: Point) -> f32 {
+    sum_of_squares(p).sqrt()
+}
+
+// θ
+fn theta(p: Point) -> f32 {
+    let [x, y] = p;
+    (x / y).atan()
+}
+
+fn phi(p: Point) -> f32 {
+    let [x, y] = p;
+    (y / x).atan()
+}
+
+enum Omega {
+    Zero,
+    Pi,
+}
+
+impl Omega {
+    fn value(&self) -> f32 {
+        match self {
+            Omega::Zero => 0.0,
+            Omega::Pi => PI,
+        }
+    }
+}
+
 struct IteratedFn {
-    r#fn: Matrix,
+    variation: Rc<Variation>,
+    affine: Matrix,
     weight: f32,
 }
 
+impl IteratedFn {
+    fn calculate_point(&self, p: Point) -> Point {
+        let [x, y] = p;
+        let mut result: Point = [0.0; DIMENSIONS];
+        for i in 0..DIMENSIONS {
+            let [a, b, c] = self.affine[i];
+            result[i] = a * x + b * y + c
+        }
+        (self.variation)(result, self.affine)
+    }
+}
+
 struct IFS {
-    fns: [IteratedFn; 3],
+    fns: Vec<IteratedFn>,
     weight: f32,
 }
 
 impl IFS {
-    fn new(fns: [IteratedFn; 3]) -> IFS {
+    fn new(fns: Vec<IteratedFn>) -> IFS {
         IFS {
             weight: fns.iter().fold(0f32, |acc, e| acc + e.weight),
             fns: fns,
@@ -99,21 +301,11 @@ impl IFS {
                 w -= r#fn.weight;
             }
         }
-        &self.fns[2]
+        &self.fns[0]
     }
 }
 
 type Image = [[bool; WIDTH]; HEIGHT];
-
-fn calculate_point(p: Point, m: Matrix) -> Point {
-    let [x, y] = p;
-    let mut result: Point = [0.0; DIMENSIONS];
-    for i in 0..DIMENSIONS {
-        let [a, b, c] = m[i];
-        result[i] = a * x + b * y + c
-    }
-    result
-}
 
 fn apply_point_to_pixels(pixels: &mut Image, p: Point) {
     let [mut x, mut y] = p;
