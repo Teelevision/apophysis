@@ -28,13 +28,28 @@ fn main() {
 
     let mut rng = rand::rng();
 
-    let n = rng.random_range(1..variations.len().min(4)); // 1-4 variation
-    let symmetries = [0f32, 1.0, rng.random_range(0.01..1.0)];
+    let n = rng.random_range(2..9); // 2-9 iterated functions
+    let symmetries = [0f32, 0.5, 1.0, rng.random_range(0.01..1.0)];
     let mut fns: Vec<IteratedFn> = vec![];
 
     for _ in 0..n {
+        let n = rng.random_range(1..variations.len().min(4)); // 1-4 variations
+        let mut vis = vec![];
+        while vis.len() < n {
+            let i = rng.random_range(0..variations.len());
+            if !vis.contains(&i) {
+                vis.push(i);
+            }
+        }
+
         fns.push(IteratedFn {
-            variation: variations[rng.random_range(0..variations.len())].clone(),
+            variations: vis
+                .iter()
+                .map(|i| BlendedVariation {
+                    variation: variations[*i].clone(),
+                    blending: 1.0 / n as f32,
+                })
+                .collect(),
             affine: [
                 [
                     symmetries[rng.random_range(0..symmetries.len())],
@@ -106,6 +121,15 @@ type AffineTransform = [[f32; 3]; 2];
 enum Variation {
     Simple(Rc<dyn Fn(Point) -> Point>),
     Dependent(Rc<dyn Fn(Point, AffineTransform) -> Point>),
+}
+
+impl Variation {
+    fn calculate_point(&self, p: Point, t: AffineTransform) -> Point {
+        match self {
+            Variation::Simple(f) => f(p),
+            Variation::Dependent(f) => f(p, t),
+        }
+    }
 }
 
 fn variation0_linear(p: Point) -> Point {
@@ -264,8 +288,21 @@ impl Omega {
     }
 }
 
-struct IteratedFn {
+struct BlendedVariation {
     variation: Variation,
+    blending: f32,
+}
+
+impl BlendedVariation {
+    fn calculate_point(&self, p: Point, t: AffineTransform) -> Point {
+        self.variation
+            .calculate_point(p, t)
+            .map(|v| v * self.blending)
+    }
+}
+
+struct IteratedFn {
+    variations: Vec<BlendedVariation>,
     affine: AffineTransform,
     weight: f32,
 }
@@ -275,10 +312,11 @@ impl IteratedFn {
         let [x, y] = p;
         let [[a, b, c], [d, e, f]] = self.affine;
         p = [a * x + b * y + c, d * x + e * y + f];
-        match &self.variation {
-            Variation::Simple(v) => v(p),
-            Variation::Dependent(v) => v(p, self.affine),
-        }
+        self.variations
+            .iter()
+            .map(|v| v.calculate_point(p, self.affine))
+            .reduce(|[x, y], [x2, y2]| [x + x2, y + y2])
+            .unwrap_or_default()
     }
 }
 
@@ -290,7 +328,7 @@ struct IFS {
 impl IFS {
     fn new(fns: Vec<IteratedFn>) -> IFS {
         IFS {
-            weight: fns.iter().fold(0f32, |acc, e| acc + e.weight),
+            weight: fns.iter().map(|v| v.weight).sum(),
             fns: fns,
         }
     }
