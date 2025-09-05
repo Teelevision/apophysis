@@ -68,7 +68,15 @@ fn main() {
     }
 
     let mut pixels: Image = [[false; WIDTH]; HEIGHT];
-    let ifs = IFS::new(fns);
+    let ifs = IFS::new(
+        fns,
+        IteratedFn {
+            variations: vec![],
+            affine: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            post: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            weight: 1.0,
+        },
+    );
 
     let mut p: Point = [rng.random_range(-1.0..=1.0), rng.random_range(-1.0..=1.0)];
 
@@ -78,6 +86,7 @@ fn main() {
 
     for _ in 0..20000 {
         p = ifs.random_fn(&mut rng).calculate_point(p);
+        p = ifs.fin.calculate_point(p);
         apply_point_to_pixels(&mut pixels, p)
     }
 
@@ -324,21 +333,23 @@ impl IteratedFn {
             .iter()
             .map(|v| v.calculate_point(p, self.affine))
             .reduce(|[x, y], [x2, y2]| [x + x2, y + y2])
-            .unwrap_or_default();
+            .unwrap_or(p);
         point_transformation(self.post, p)
     }
 }
 
 struct IFS {
     fns: Vec<IteratedFn>,
+    fin: IteratedFn, // final
     weight: f32,
 }
 
 impl IFS {
-    fn new(fns: Vec<IteratedFn>) -> IFS {
+    fn new(fns: Vec<IteratedFn>, fin: IteratedFn) -> IFS {
         IFS {
             weight: fns.iter().map(|v| v.weight).sum(),
-            fns: fns,
+            fns,
+            fin,
         }
     }
 
