@@ -62,6 +62,7 @@ fn main() {
                     symmetries[rng.random_range(0..symmetries.len())],
                 ],
             ],
+            post: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
             weight: rng.random_range(0.01..=1.0),
         });
     }
@@ -113,18 +114,25 @@ const HEIGHT: usize = 120;
 
 type Point = [f32; 2];
 
-type AffineTransform = [[f32; 3]; 2];
+type Transform = [[f32; 3]; 2];
 
-// type Variation = dyn Fn(Point, AffineTransform) -> Point;
+fn point_transformation(t: Transform, p: Point) -> Point {
+    let [x, y] = p;
+    let [[a, b, c], [d, e, f]] = t;
+    [a * x + b * y + c, d * x + e * y + f]
+}
 
 #[derive(Clone)]
 enum Variation {
     Simple(Rc<dyn Fn(Point) -> Point>),
-    Dependent(Rc<dyn Fn(Point, AffineTransform) -> Point>),
+    Dependent(Rc<dyn Fn(Point, Transform) -> Point>),
 }
 
 impl Variation {
-    fn calculate_point(&self, p: Point, t: AffineTransform) -> Point {
+    // t are the affine transformation parameters, but here they are only used
+    // for variations with are dependent on them. No transformation is performed
+    // here.
+    fn calculate_point(&self, p: Point, t: Transform) -> Point {
         match self {
             Variation::Simple(f) => f(p),
             Variation::Dependent(f) => f(p, t),
@@ -223,7 +231,7 @@ fn variation14_bent(p: Point) -> Point {
     ]
 }
 
-fn variation15_waves(p: Point, m: AffineTransform) -> Point {
+fn variation15_waves(p: Point, m: Transform) -> Point {
     let [x, y] = p;
     let [[_, b, c], [_, e, f]] = m;
     [x + b * (y / c / c).sin(), y + e * (x / f / f).sin()]
@@ -234,7 +242,7 @@ fn variation16_fisheye(p: Point) -> Point {
     p.map(|v| v * 2.0 / (r - 1.0))
 }
 
-fn variation17_popcorn(p: Point, m: AffineTransform) -> Point {
+fn variation17_popcorn(p: Point, m: Transform) -> Point {
     let [x, y] = p;
     let [[_, _, c], [_, _, f]] = m;
     [x + c * (3.0 * y).tan().sin(), y + f * (3.0 * x).tan().sin()]
@@ -294,7 +302,7 @@ struct BlendedVariation {
 }
 
 impl BlendedVariation {
-    fn calculate_point(&self, p: Point, t: AffineTransform) -> Point {
+    fn calculate_point(&self, p: Point, t: Transform) -> Point {
         self.variation
             .calculate_point(p, t)
             .map(|v| v * self.blending)
@@ -303,20 +311,21 @@ impl BlendedVariation {
 
 struct IteratedFn {
     variations: Vec<BlendedVariation>,
-    affine: AffineTransform,
+    affine: Transform,
+    post: Transform,
     weight: f32,
 }
 
 impl IteratedFn {
     fn calculate_point(&self, mut p: Point) -> Point {
-        let [x, y] = p;
-        let [[a, b, c], [d, e, f]] = self.affine;
-        p = [a * x + b * y + c, d * x + e * y + f];
-        self.variations
+        p = point_transformation(self.affine, p);
+        p = self
+            .variations
             .iter()
             .map(|v| v.calculate_point(p, self.affine))
             .reduce(|[x, y], [x2, y2]| [x + x2, y + y2])
-            .unwrap_or_default()
+            .unwrap_or_default();
+        point_transformation(self.post, p)
     }
 }
 
