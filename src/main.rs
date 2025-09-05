@@ -3,26 +3,26 @@ use std::{f32::consts::PI, rc::Rc};
 use rand::prelude::*;
 
 fn main() {
-    let variations: Vec<Rc<Variation>> = vec![
-        Rc::new(variation0_linear),
-        Rc::new(variation1_sinusoidal),
-        Rc::new(variation2_spherical),
-        Rc::new(variation3_swirl),
-        Rc::new(variation4_horseshoe),
-        Rc::new(variation5_polar),
-        Rc::new(variation6_handkerchief),
-        Rc::new(variation7_heart),
-        Rc::new(variation8_disc),
-        Rc::new(variation9_spiral),
-        Rc::new(variation10_hyperbolic),
-        Rc::new(variation11_diamond),
-        Rc::new(variation12_ex),
+    let variations: Vec<Variation> = vec![
+        Variation::Simple(Rc::new(variation0_linear)),
+        Variation::Simple(Rc::new(variation1_sinusoidal)),
+        Variation::Simple(Rc::new(variation2_spherical)),
+        Variation::Simple(Rc::new(variation3_swirl)),
+        Variation::Simple(Rc::new(variation4_horseshoe)),
+        Variation::Simple(Rc::new(variation5_polar)),
+        Variation::Simple(Rc::new(variation6_handkerchief)),
+        Variation::Simple(Rc::new(variation7_heart)),
+        Variation::Simple(Rc::new(variation8_disc)),
+        Variation::Simple(Rc::new(variation9_spiral)),
+        Variation::Simple(Rc::new(variation10_hyperbolic)),
+        Variation::Simple(Rc::new(variation11_diamond)),
+        Variation::Simple(Rc::new(variation12_ex)),
         variation13_julia(Omega::Zero),
         variation13_julia(Omega::Pi),
-        Rc::new(variation14_bent),
-        Rc::new(variation15_waves),
-        Rc::new(variation16_fisheye),
-        Rc::new(variation17_popcorn),
+        Variation::Simple(Rc::new(variation14_bent)),
+        Variation::Dependent(Rc::new(variation15_waves)),
+        Variation::Simple(Rc::new(variation16_fisheye)),
+        Variation::Dependent(Rc::new(variation17_popcorn)),
         variation24_pdj(1.0, 1.0, 1.0, 1.0),
     ];
 
@@ -34,7 +34,7 @@ fn main() {
 
     for _ in 0..n {
         fns.push(IteratedFn {
-            variation: (&variations[rng.random_range(0..variations.len())]).clone(),
+            variation: variations[rng.random_range(0..variations.len())].clone(),
             affine: [
                 [
                     symmetries[rng.random_range(0..symmetries.len())],
@@ -93,85 +93,88 @@ fn main() {
     }
 }
 
-const DIMENSIONS: usize = 2;
 const WIDTH: usize = 120;
 const HEIGHT: usize = 120;
 
-type Position = f32; // typically within 0 and |1|
+type Point = [f32; 2];
 
-type Point = [Position; DIMENSIONS];
+type AffineTransform = [[f32; 3]; 2];
 
-type Matrix = [[Position; 3]; DIMENSIONS];
+// type Variation = dyn Fn(Point, AffineTransform) -> Point;
 
-type Variation = dyn Fn(Point, Matrix) -> Point;
+#[derive(Clone)]
+enum Variation {
+    Simple(Rc<dyn Fn(Point) -> Point>),
+    Dependent(Rc<dyn Fn(Point, AffineTransform) -> Point>),
+}
 
-fn variation0_linear(p: Point, _: Matrix) -> Point {
+fn variation0_linear(p: Point) -> Point {
     p
 }
 
-fn variation1_sinusoidal(p: Point, _: Matrix) -> Point {
+fn variation1_sinusoidal(p: Point) -> Point {
     p.map(|v| v.sin())
 }
 
-fn variation2_spherical(p: Point, _: Matrix) -> Point {
+fn variation2_spherical(p: Point) -> Point {
     p.map(|v| v / sum_of_squares(p))
 }
 
-fn variation3_swirl(p: Point, _: Matrix) -> Point {
+fn variation3_swirl(p: Point) -> Point {
     let [x, y] = p;
     let r2 = sum_of_squares(p);
     let (r2sin, r2cos) = (r2.sin(), r2.cos());
     [x * r2sin - y * r2cos, x * r2cos + y * r2sin]
 }
 
-fn variation4_horseshoe(p: Point, _: Matrix) -> Point {
+fn variation4_horseshoe(p: Point) -> Point {
     let [x, y] = p;
     let r = euclidean_norm(p);
     [(x - y) * (x + y), 2.0 * x * y].map(|v| v / r)
 }
 
-fn variation5_polar(p: Point, _: Matrix) -> Point {
+fn variation5_polar(p: Point) -> Point {
     let r = euclidean_norm(p);
     [theta(p) / PI, r - 1.0]
 }
 
-fn variation6_handkerchief(p: Point, _: Matrix) -> Point {
+fn variation6_handkerchief(p: Point) -> Point {
     let r = euclidean_norm(p);
     let theta = theta(p);
     [(theta + r).sin(), (theta - r).cos()].map(|v| v * r)
 }
 
-fn variation7_heart(p: Point, _: Matrix) -> Point {
+fn variation7_heart(p: Point) -> Point {
     let r = euclidean_norm(p);
     let theta = theta(p);
     [(theta * r).sin(), -1.0 * (theta * r).cos()].map(|v| v * r)
 }
 
-fn variation8_disc(p: Point, _: Matrix) -> Point {
+fn variation8_disc(p: Point) -> Point {
     let r = euclidean_norm(p);
     let theta_per_pi = theta(p) / PI;
     [(PI * r).sin(), (PI * r).cos()].map(|v| v * theta_per_pi)
 }
 
-fn variation9_spiral(p: Point, _: Matrix) -> Point {
+fn variation9_spiral(p: Point) -> Point {
     let r = euclidean_norm(p);
     let theta = theta(p);
     [theta.cos() + r.sin(), theta.sin() - r.cos()].map(|v| v / r)
 }
 
-fn variation10_hyperbolic(p: Point, _: Matrix) -> Point {
+fn variation10_hyperbolic(p: Point) -> Point {
     let r = euclidean_norm(p);
     let theta = theta(p);
     [theta.sin() / r, theta.cos() * r]
 }
 
-fn variation11_diamond(p: Point, _: Matrix) -> Point {
+fn variation11_diamond(p: Point) -> Point {
     let r = euclidean_norm(p);
     let theta = theta(p);
     [theta.sin() * r.cos(), theta.cos() * r.sin()]
 }
 
-fn variation12_ex(p: Point, _: Matrix) -> Point {
+fn variation12_ex(p: Point) -> Point {
     let r = euclidean_norm(p);
     let theta = theta(p);
     let [p0, p1] = [(theta + r).sin(), (theta - r).cos()];
@@ -179,16 +182,16 @@ fn variation12_ex(p: Point, _: Matrix) -> Point {
     [p0_qubed + p1_qubed, p0_qubed - p1_qubed]
 }
 
-fn variation13_julia(omega: Omega) -> Rc<Variation> {
-    Rc::new(move |p: Point, _: Matrix| -> Point {
+fn variation13_julia(omega: Omega) -> Variation {
+    Variation::Simple(Rc::new(move |p: Point| -> Point {
         let r = euclidean_norm(p);
         let theta = theta(p);
         let p0 = theta / 2.0 + omega.value();
         [p0.cos(), p0.sin()].map(|v| v * r.sqrt())
-    })
+    }))
 }
 
-fn variation14_bent(p: Point, _: Matrix) -> Point {
+fn variation14_bent(p: Point) -> Point {
     let [x, y] = p;
     [
         if x < 0.0 { 2.0 * x } else { x },
@@ -196,18 +199,18 @@ fn variation14_bent(p: Point, _: Matrix) -> Point {
     ]
 }
 
-fn variation15_waves(p: Point, m: Matrix) -> Point {
+fn variation15_waves(p: Point, m: AffineTransform) -> Point {
     let [x, y] = p;
     let [[_, b, c], [_, e, f]] = m;
     [x + b * (y / c / c).sin(), y + e * (x / f / f).sin()]
 }
 
-fn variation16_fisheye(p: Point, _: Matrix) -> Point {
+fn variation16_fisheye(p: Point) -> Point {
     let r = euclidean_norm(p);
     p.map(|v| v * 2.0 / (r - 1.0))
 }
 
-fn variation17_popcorn(p: Point, m: Matrix) -> Point {
+fn variation17_popcorn(p: Point, m: AffineTransform) -> Point {
     let [x, y] = p;
     let [[_, _, c], [_, _, f]] = m;
     [x + c * (3.0 * y).tan().sin(), y + f * (3.0 * x).tan().sin()]
@@ -218,14 +221,14 @@ fn variation17_popcorn(p: Point, m: Matrix) -> Point {
 // uniformally distributed on the interval [0, 1]. The ’trunc’ function returns the
 // integer part of a floating-point value
 
-fn variation24_pdj(p1: f32, p2: f32, p3: f32, p4: f32) -> Rc<Variation> {
-    Rc::new(move |p: Point, _: Matrix| -> Point {
+fn variation24_pdj(p1: f32, p2: f32, p3: f32, p4: f32) -> Variation {
+    Variation::Simple(Rc::new(move |p: Point| -> Point {
         let [x, y] = p;
         [
             (p1 * y).sin() - (p2 * x).cos(),
             (p3 * x).sin() - (p4 * y).cos(),
         ]
-    })
+    }))
 }
 
 fn sum_of_squares(p: Point) -> f32 {
@@ -262,20 +265,20 @@ impl Omega {
 }
 
 struct IteratedFn {
-    variation: Rc<Variation>,
-    affine: Matrix,
+    variation: Variation,
+    affine: AffineTransform,
     weight: f32,
 }
 
 impl IteratedFn {
-    fn calculate_point(&self, p: Point) -> Point {
+    fn calculate_point(&self, mut p: Point) -> Point {
         let [x, y] = p;
-        let mut result: Point = [0.0; DIMENSIONS];
-        for i in 0..DIMENSIONS {
-            let [a, b, c] = self.affine[i];
-            result[i] = a * x + b * y + c
+        let [[a, b, c], [d, e, f]] = self.affine;
+        p = [a * x + b * y + c, d * x + e * y + f];
+        match &self.variation {
+            Variation::Simple(v) => v(p),
+            Variation::Dependent(v) => v(p, self.affine),
         }
-        (self.variation)(result, self.affine)
     }
 }
 
