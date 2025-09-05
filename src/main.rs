@@ -1,125 +1,167 @@
-use std::{f32::consts::PI, rc::Rc};
+use std::{f32::consts::PI, io::Error, rc::Rc};
 
 use rand::prelude::*;
+use ratatui::{
+    DefaultTerminal, Frame,
+    crossterm::event::{self, Event, KeyEvent},
+    widgets::{
+        Block, Widget,
+        canvas::{Canvas, Points},
+    },
+};
 
-fn main() {
-    let variations: Vec<Variation> = vec![
-        Variation::Simple(Rc::new(variation0_linear)),
-        Variation::Simple(Rc::new(variation1_sinusoidal)),
-        Variation::Simple(Rc::new(variation2_spherical)),
-        Variation::Simple(Rc::new(variation3_swirl)),
-        Variation::Simple(Rc::new(variation4_horseshoe)),
-        Variation::Simple(Rc::new(variation5_polar)),
-        Variation::Simple(Rc::new(variation6_handkerchief)),
-        Variation::Simple(Rc::new(variation7_heart)),
-        Variation::Simple(Rc::new(variation8_disc)),
-        Variation::Simple(Rc::new(variation9_spiral)),
-        Variation::Simple(Rc::new(variation10_hyperbolic)),
-        Variation::Simple(Rc::new(variation11_diamond)),
-        Variation::Simple(Rc::new(variation12_ex)),
-        variation13_julia(Omega::Zero),
-        variation13_julia(Omega::Pi),
-        Variation::Simple(Rc::new(variation14_bent)),
-        Variation::Dependent(Rc::new(variation15_waves)),
-        Variation::Simple(Rc::new(variation16_fisheye)),
-        Variation::Dependent(Rc::new(variation17_popcorn)),
-        variation24_pdj(1.0, 1.0, 1.0, 1.0),
-    ];
-
-    let mut rng = rand::rng();
-
-    let n = rng.random_range(2..9); // 2-9 iterated functions
-    let symmetries = [0f32, 0.5, 1.0, rng.random_range(0.01..1.0)];
-    let mut fns: Vec<IteratedFn> = vec![];
-
-    for _ in 0..n {
-        let n = rng.random_range(1..variations.len().min(4)); // 1-4 variations
-        let mut vis = vec![];
-        while vis.len() < n {
-            let i = rng.random_range(0..variations.len());
-            if !vis.contains(&i) {
-                vis.push(i);
-            }
-        }
-
-        fns.push(IteratedFn {
-            variations: vis
-                .iter()
-                .map(|i| BlendedVariation {
-                    variation: variations[*i].clone(),
-                    blending: 1.0 / n as f32,
-                })
-                .collect(),
-            affine: [
-                [
-                    symmetries[rng.random_range(0..symmetries.len())],
-                    symmetries[rng.random_range(0..symmetries.len())],
-                    symmetries[rng.random_range(0..symmetries.len())],
-                ],
-                [
-                    symmetries[rng.random_range(0..symmetries.len())],
-                    symmetries[rng.random_range(0..symmetries.len())],
-                    symmetries[rng.random_range(0..symmetries.len())],
-                ],
-            ],
-            post: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
-            weight: rng.random_range(0.01..=1.0),
-        });
-    }
-
-    let mut pixels: Image = [[false; WIDTH]; HEIGHT];
-    let ifs = IFS::new(
-        fns,
-        IteratedFn {
-            variations: vec![],
-            affine: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
-            post: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
-            weight: 1.0,
-        },
-    );
-
-    let mut p: Point = [rng.random_range(-1.0..=1.0), rng.random_range(-1.0..=1.0)];
-
-    for _ in 0..20 {
-        p = ifs.random_fn(&mut rng).calculate_point(p);
-    }
-
-    for _ in 0..20000 {
-        p = ifs.random_fn(&mut rng).calculate_point(p);
-        p = ifs.fin.calculate_point(p);
-        apply_point_to_pixels(&mut pixels, p)
-    }
-
-    // print fractal
-    for x in (0..pixels.len()).step_by(4) {
-        for y in (0..pixels[0].len()).step_by(2) {
-            let mut c = 0x2800;
-            for b in 0..8 {
-                let (xi, yi) = match b {
-                    0 => (x, y),
-                    1 => (x + 1, y),
-                    2 => (x + 2, y),
-                    3 => (x, y + 1),
-                    4 => (x + 1, y + 1),
-                    5 => (x + 2, y + 1),
-                    6 => (x + 3, y),
-                    7 => (x + 3, y + 1),
-                    _ => panic!(),
-                };
-                if let Some(row) = pixels.get(xi)
-                    && let Some(&true) = row.get(yi)
-                {
-                    c |= 1 << b;
-                }
-            }
-            print!("{}", std::char::from_u32(c).unwrap_or(' '));
-        }
-        println!();
-    }
+fn main() -> Result<(), Error> {
+    let terminal = ratatui::init();
+    let result = App::new().run(terminal);
+    ratatui::restore();
+    result
 }
 
-const WIDTH: usize = 120;
-const HEIGHT: usize = 120;
+struct App {
+    rng: ThreadRng,
+    ifs: IFS,
+    points: Vec<(f64, f64)>,
+}
+
+impl App {
+    fn new() -> Self {
+        let variations = vec![
+            Variation::Simple(Rc::new(variation0_linear)),
+            Variation::Simple(Rc::new(variation1_sinusoidal)),
+            Variation::Simple(Rc::new(variation2_spherical)),
+            Variation::Simple(Rc::new(variation3_swirl)),
+            Variation::Simple(Rc::new(variation4_horseshoe)),
+            Variation::Simple(Rc::new(variation5_polar)),
+            Variation::Simple(Rc::new(variation6_handkerchief)),
+            Variation::Simple(Rc::new(variation7_heart)),
+            Variation::Simple(Rc::new(variation8_disc)),
+            Variation::Simple(Rc::new(variation9_spiral)),
+            Variation::Simple(Rc::new(variation10_hyperbolic)),
+            Variation::Simple(Rc::new(variation11_diamond)),
+            Variation::Simple(Rc::new(variation12_ex)),
+            variation13_julia(Omega::Zero),
+            variation13_julia(Omega::Pi),
+            Variation::Simple(Rc::new(variation14_bent)),
+            Variation::Dependent(Rc::new(variation15_waves)),
+            Variation::Simple(Rc::new(variation16_fisheye)),
+            Variation::Dependent(Rc::new(variation17_popcorn)),
+            variation24_pdj(1.0, 1.0, 1.0, 1.0),
+        ];
+        let mut rng: ThreadRng = rand::rng();
+
+        let n = rng.random_range(2..9); // 2-9 iterated functions
+        let symmetries = [0f32, 0.5, 1.0, rng.random_range(0.01..1.0)];
+        let mut fns: Vec<IteratedFn> = vec![];
+
+        for _ in 0..n {
+            let n = rng.random_range(1..variations.len().min(4)); // 1-4 variations
+            let mut vis = vec![];
+            while vis.len() < n {
+                let i = rng.random_range(0..variations.len());
+                if !vis.contains(&i) {
+                    vis.push(i);
+                }
+            }
+
+            fns.push(IteratedFn {
+                variations: vis
+                    .iter()
+                    .map(|i| BlendedVariation {
+                        variation: variations[*i].clone(),
+                        blending: 1.0 / n as f32,
+                    })
+                    .collect(),
+                affine: [
+                    [
+                        symmetries[rng.random_range(0..symmetries.len())],
+                        symmetries[rng.random_range(0..symmetries.len())],
+                        symmetries[rng.random_range(0..symmetries.len())],
+                    ],
+                    [
+                        symmetries[rng.random_range(0..symmetries.len())],
+                        symmetries[rng.random_range(0..symmetries.len())],
+                        symmetries[rng.random_range(0..symmetries.len())],
+                    ],
+                ],
+                post: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+                weight: rng.random_range(0.01..=1.0),
+            });
+        }
+
+        let ifs = IFS::new(
+            fns,
+            IteratedFn {
+                variations: vec![],
+                affine: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+                post: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+                weight: 1.0,
+            },
+        );
+
+        let mut app = Self {
+            rng,
+            ifs,
+            points: Vec::with_capacity(20000),
+        };
+
+        app.calculate_points();
+
+        app
+    }
+
+    fn calculate_points(&mut self) {
+        self.points.clear();
+
+        let mut p: Point = [
+            self.rng.random_range(-1.0..=1.0),
+            self.rng.random_range(-1.0..=1.0),
+        ];
+
+        for _ in 0..20 {
+            p = self.ifs.random_fn(&mut self.rng).calculate_point(p);
+        }
+        for _ in 0..20000 {
+            p = self.ifs.random_fn(&mut self.rng).calculate_point(p);
+            let p_fin = self.ifs.fin.calculate_point(p);
+            self.points.push((p_fin[0].into(), p_fin[1].into()));
+        }
+    }
+
+    fn run(&mut self, mut terminal: DefaultTerminal) -> Result<(), Error> {
+        loop {
+            terminal.draw(|frame| self.draw(frame))?;
+            if let Event::Key(KeyEvent {
+                kind: event::KeyEventKind::Press,
+                code: event::KeyCode::Char('q'),
+                modifiers: event::KeyModifiers::NONE,
+                ..
+            }) = event::read()?
+            {
+                break Ok(());
+            }
+        }
+    }
+
+    fn draw(&self, frame: &mut Frame) {
+        let area = frame.area();
+        let size = area.as_size();
+        let (width, height) = (size.height as f64, size.width as f64);
+        frame.render_widget(self.fractal_canvas(width / height), area);
+    }
+
+    fn fractal_canvas(&self, ratio: f64) -> impl Widget {
+        Canvas::default()
+            .block(Block::bordered().title("Fractal"))
+            .x_bounds([0.0, 1.0])
+            .y_bounds([0.0, ratio])
+            .paint(move |ctx| {
+                ctx.draw(&Points {
+                    coords: &self.points,
+                    color: ratatui::style::Color::Reset,
+                });
+            })
+    }
+}
 
 type Point = [f32; 2];
 
@@ -363,17 +405,5 @@ impl IFS {
             }
         }
         &self.fns[0]
-    }
-}
-
-type Image = [[bool; WIDTH]; HEIGHT];
-
-fn apply_point_to_pixels(pixels: &mut Image, p: Point) {
-    let [mut x, mut y] = p;
-    let (scale_x, scale_y) = (pixels.len() as f32, pixels[0].len() as f32);
-    x = (x * scale_x - 0.5).round();
-    y = (y * scale_y - 0.5).round();
-    if 0.0 <= x && x < pixels.len() as f32 && 0.0 <= y && y < pixels[0].len() as f32 {
-        pixels[x as usize][y as usize] = true;
     }
 }
