@@ -5,7 +5,7 @@ fn main() {
     let ifs = IFS::new([
         IteratedFn {
             r#fn: [[0.5, 0.0, 0.0], [0.0, 0.5, 0.0]],
-            weight: 1.0,
+            weight: 0.3,
         },
         IteratedFn {
             r#fn: [[0.5, 0.0, 0.5], [0.0, 0.5, 0.0]],
@@ -13,7 +13,7 @@ fn main() {
         },
         IteratedFn {
             r#fn: [[0.5, 0.0, 0.0], [0.0, 0.5, 0.5]],
-            weight: 1.0,
+            weight: 0.2,
         },
     ]);
 
@@ -28,24 +28,10 @@ fn main() {
         // println!("{:?}: {:?}", m, p);
     }
 
-    // // print empty field
-    // print!("\x1b[2J\x1b[H");
-    // for row in &pixels {
-    //     for &px in row {
-    //         print!("{}", if px { 'X' } else { ' ' });
-    //     }
-    //     println!();
-    // }
-
-    for _ in 0..100000 {
+    for _ in 0..20000 {
         p = calculate_point(p, ifs.random_fn(&mut rng).r#fn);
         // println!("{:?}: {:?}", m, p);
-        let Some((x, y)) = apply_point_to_pixels(&mut pixels, p) else {
-            continue;
-        };
-        // print!("\x1b[{};{}HX", x + 1, y + 1);
-        // io::stdout().flush().unwrap();
-        // thread::sleep(Duration::from_micros(100));
+        apply_point_to_pixels(&mut pixels, p)
     }
 
     // print fractal
@@ -64,7 +50,9 @@ fn main() {
                     7 => (x + 3, y + 1),
                     _ => panic!(),
                 };
-                if *pixels.get(xi).and_then(|row| row.get(yi)).unwrap_or(&false) {
+                if let Some(row) = pixels.get(xi)
+                    && let Some(&true) = row.get(yi)
+                {
                     c |= 1 << b;
                 }
             }
@@ -127,15 +115,12 @@ fn calculate_point(p: Point, m: Matrix) -> Point {
     result
 }
 
-fn apply_point_to_pixels(pixels: &mut Image, p: Point) -> Option<(usize, usize)> {
+fn apply_point_to_pixels(pixels: &mut Image, p: Point) {
     let [mut x, mut y] = p;
     let (scale_x, scale_y) = (pixels.len() as f32, pixels[0].len() as f32);
     x = (x * scale_x - 0.5).round();
     y = (y * scale_y - 0.5).round();
     if 0.0 <= x && x < pixels.len() as f32 && 0.0 <= y && y < pixels[0].len() as f32 {
         pixels[x as usize][y as usize] = true;
-        Some((x as usize, y as usize))
-    } else {
-        None
     }
 }
