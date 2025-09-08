@@ -1,4 +1,4 @@
-use std::{f32::consts::PI, io::Error, rc::Rc};
+use std::{f32::consts::PI, io::Error, rc::Rc, time::Duration};
 
 use rand::prelude::*;
 use ratatui::{
@@ -18,6 +18,7 @@ fn main() -> Result<(), Error> {
 }
 
 struct App {
+    variations: Vec<Variation>,
     rng: ThreadRng,
     ifs: IFS,
     points: Vec<(f64, f64)>,
@@ -49,6 +50,144 @@ impl App {
         ];
         let mut rng: ThreadRng = rand::rng();
 
+        let mut app = Self {
+            ifs: IFS::new_random(&mut rng, &variations),
+            variations,
+            rng,
+            points: Vec::with_capacity(20000),
+        };
+
+        app.calculate_points();
+
+        app
+    }
+
+    fn run(&mut self, mut terminal: DefaultTerminal) -> Result<(), Error> {
+        loop {
+            terminal.draw(|frame| self.draw(frame))?;
+            if let Event::Key(KeyEvent {
+                kind: event::KeyEventKind::Press,
+                code: c,
+                modifiers: event::KeyModifiers::NONE,
+                ..
+            }) = event::read()?
+            {
+                // discard simultaneous events
+                while let Ok(true) = event::poll(Duration::from_secs(0)) {
+                    let _ = event::read();
+                }
+                match c {
+                    event::KeyCode::Char('q') => break Ok(()),
+                    event::KeyCode::Char('r') => {
+                        self.points.clear();
+                        self.replace_with_random_ifs();
+                    }
+                    event::KeyCode::Char('m') => self.calculate_points(),
+                    event::KeyCode::Up => self.r#move(0.0, -0.1),
+                    event::KeyCode::Down => self.r#move(0.0, 0.1),
+                    event::KeyCode::Left => self.r#move(0.1, 0.0),
+                    event::KeyCode::Right => self.r#move(-0.1, 0.0),
+                    event::KeyCode::Char('+') => self.zoom(2.0),
+                    event::KeyCode::Char('-') => self.zoom(0.5),
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    fn replace_with_random_ifs(&mut self) {
+        self.ifs = IFS::new_random(&mut self.rng, &self.variations);
+        self.calculate_points();
+    }
+
+    fn calculate_points(&mut self) {
+        let mut p: Point = [
+            self.rng.random_range(-1.0..=1.0),
+            self.rng.random_range(-1.0..=1.0),
+        ];
+
+        for _ in 0..20 {
+            p = self.ifs.random_fn(&mut self.rng).calculate_point(p);
+        }
+        for _ in 0..20000 {
+            p = self.ifs.random_fn(&mut self.rng).calculate_point(p);
+            let p_fin = self.ifs.fin.calculate_point(p);
+            self.points.push((p_fin[0].into(), p_fin[1].into()));
+        }
+
+        self.points
+            .sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        self.points.dedup();
+    }
+
+    fn r#move(&mut self, x: f32, y: f32) {
+        self.ifs.fin.post[0][2] += x;
+        self.ifs.fin.post[1][2] += y;
+        self.points.clear();
+        self.calculate_points();
+    }
+    fn zoom(&mut self, relative: f32) {
+        self.ifs.fin.post[0][0] *= relative;
+        self.ifs.fin.post[0][1] *= relative;
+        self.ifs.fin.post[0][2] *= relative;
+        self.ifs.fin.post[1][0] *= relative;
+        self.ifs.fin.post[1][1] *= relative;
+        self.ifs.fin.post[1][2] *= relative;
+        self.points.clear();
+        self.calculate_points();
+    }
+
+    fn draw(&self, frame: &mut Frame) {
+        let area = frame.area();
+        let size = area.as_size();
+        let (width, height) = (size.height as f64, size.width as f64);
+
+        // frame.render_widget(Clear, area); // TODO: does not work
+        frame.render_widget(self.fractal_canvas(width / height), area);
+    }
+
+    fn fractal_canvas(&self, ratio: f64) -> impl Widget {
+        Canvas::default()
+            .block(Block::bordered().title("Fractal"))
+            .x_bounds([0.0, 1.0])
+            .y_bounds([0.0, ratio])
+            .paint(|ctx| {
+                ctx.draw(&Points {
+                    coords: &self.points,
+                    color: ratatui::style::Color::Reset,
+                });
+            })
+    }
+}
+
+struct IFS {
+    fns: Vec<IteratedFn>,
+    fin: IteratedFn, // final
+    weight: f32,
+}
+
+impl IFS {
+    fn new(fns: Vec<IteratedFn>, fin: IteratedFn) -> IFS {
+        IFS {
+            weight: fns.iter().map(|v| v.weight).sum(),
+            fns,
+            fin,
+        }
+    }
+
+    fn new_with_default_fin(fns: Vec<IteratedFn>) -> IFS {
+        Self::new(
+            fns,
+            IteratedFn {
+                variations: vec![],
+                affine: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+                post: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+                weight: 1.0,
+            },
+        )
+    }
+
+    fn new_random(rng: &mut ThreadRng, variations: &Vec<Variation>) -> IFS {
         let n = rng.random_range(2..9); // 2-9 iterated functions
         let symmetries = [0f32, 0.5, 1.0, rng.random_range(0.01..1.0)];
         let mut fns: Vec<IteratedFn> = vec![];
@@ -88,84 +227,52 @@ impl App {
             });
         }
 
-        let ifs = IFS::new(
-            fns,
-            IteratedFn {
-                variations: vec![],
-                affine: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
-                post: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
-                weight: 1.0,
-            },
-        );
-
-        let mut app = Self {
-            rng,
-            ifs,
-            points: Vec::with_capacity(20000),
-        };
-
-        app.calculate_points();
-
-        app
+        Self::new_with_default_fin(fns)
     }
 
-    fn calculate_points(&mut self) {
-        let mut p: Point = [
-            self.rng.random_range(-1.0..=1.0),
-            self.rng.random_range(-1.0..=1.0),
-        ];
-
-        for _ in 0..20 {
-            p = self.ifs.random_fn(&mut self.rng).calculate_point(p);
-        }
-        for _ in 0..20000 {
-            p = self.ifs.random_fn(&mut self.rng).calculate_point(p);
-            let p_fin = self.ifs.fin.calculate_point(p);
-            self.points.push((p_fin[0].into(), p_fin[1].into()));
-        }
-
-        self.points
-            .sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-        self.points.dedup();
-    }
-
-    fn run(&mut self, mut terminal: DefaultTerminal) -> Result<(), Error> {
-        loop {
-            terminal.draw(|frame| self.draw(frame))?;
-            if let Event::Key(KeyEvent {
-                kind: event::KeyEventKind::Press,
-                code: event::KeyCode::Char(c),
-                modifiers: event::KeyModifiers::NONE,
-                ..
-            }) = event::read()?
-            {
-                match c {
-                    'q' => break Ok(()),
-                    'm' => self.calculate_points(),
-                    _ => {}
-                }
+    fn random_fn(&self, rng: &mut ThreadRng) -> &IteratedFn {
+        let mut w = rng.random_range(0f32..self.weight);
+        for r#fn in &self.fns {
+            if w < r#fn.weight {
+                return r#fn;
+            } else {
+                w -= r#fn.weight;
             }
         }
+        &self.fns[0]
     }
+}
 
-    fn draw(&self, frame: &mut Frame) {
-        let area = frame.area();
-        let size = area.as_size();
-        let (width, height) = (size.height as f64, size.width as f64);
-        frame.render_widget(self.fractal_canvas(width / height), area);
+struct IteratedFn {
+    variations: Vec<BlendedVariation>,
+    affine: Transform,
+    post: Transform,
+    weight: f32,
+}
+
+impl IteratedFn {
+    fn calculate_point(&self, mut p: Point) -> Point {
+        p = point_transformation(self.affine, p);
+        p = self
+            .variations
+            .iter()
+            .map(|v| v.calculate_point(p, self.affine))
+            .reduce(|[x, y], [x2, y2]| [x + x2, y + y2])
+            .unwrap_or(p);
+        point_transformation(self.post, p)
     }
+}
 
-    fn fractal_canvas(&self, ratio: f64) -> impl Widget {
-        Canvas::default()
-            .block(Block::bordered().title("Fractal"))
-            .x_bounds([0.0, 1.0])
-            .y_bounds([0.0, ratio])
-            .paint(move |ctx| {
-                ctx.draw(&Points {
-                    coords: &self.points,
-                    color: ratatui::style::Color::Reset,
-                });
-            })
+struct BlendedVariation {
+    variation: Variation,
+    blending: f32,
+}
+
+impl BlendedVariation {
+    fn calculate_point(&self, p: Point, t: Transform) -> Point {
+        self.variation
+            .calculate_point(p, t)
+            .map(|v| v * self.blending)
     }
 }
 
@@ -350,66 +457,5 @@ impl Omega {
             Omega::Zero => 0.0,
             Omega::Pi => PI,
         }
-    }
-}
-
-struct BlendedVariation {
-    variation: Variation,
-    blending: f32,
-}
-
-impl BlendedVariation {
-    fn calculate_point(&self, p: Point, t: Transform) -> Point {
-        self.variation
-            .calculate_point(p, t)
-            .map(|v| v * self.blending)
-    }
-}
-
-struct IteratedFn {
-    variations: Vec<BlendedVariation>,
-    affine: Transform,
-    post: Transform,
-    weight: f32,
-}
-
-impl IteratedFn {
-    fn calculate_point(&self, mut p: Point) -> Point {
-        p = point_transformation(self.affine, p);
-        p = self
-            .variations
-            .iter()
-            .map(|v| v.calculate_point(p, self.affine))
-            .reduce(|[x, y], [x2, y2]| [x + x2, y + y2])
-            .unwrap_or(p);
-        point_transformation(self.post, p)
-    }
-}
-
-struct IFS {
-    fns: Vec<IteratedFn>,
-    fin: IteratedFn, // final
-    weight: f32,
-}
-
-impl IFS {
-    fn new(fns: Vec<IteratedFn>, fin: IteratedFn) -> IFS {
-        IFS {
-            weight: fns.iter().map(|v| v.weight).sum(),
-            fns,
-            fin,
-        }
-    }
-
-    fn random_fn(&self, rng: &mut ThreadRng) -> &IteratedFn {
-        let mut w = rng.random_range(0f32..self.weight);
-        for r#fn in &self.fns {
-            if w < r#fn.weight {
-                return r#fn;
-            } else {
-                w -= r#fn.weight;
-            }
-        }
-        &self.fns[0]
     }
 }
